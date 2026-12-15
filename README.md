@@ -1,7 +1,9 @@
 # 📞 ValidadorTel Pro
 
 > **Documentação Oficial da API & SDK de Integração Telefônica (ANATEL & ITU E.164).**  
-> 🔒 **Atenção:** Este repositório destina-se exclusivamente à visualização de documentação técnica e integração do cliente SDK. O serviço de API em nuvem é operado através do nosso **[Ponte APIs Marketplace](https://ponte.ozpro.com.br)**. O acesso gratuito **não exige chave** (antiabuso por IP). Chave opcional só eleva a cota.
+> 🔒 **Atenção:** Este repositório contém a documentação técnica e o cliente SDK. A API roda em **Cloudflare Workers** (borda). O acesso gratuito **não exige chave** (antiabuso por IP). Chave opcional só eleva a cota — chave falsa/inventada não eleva nada e cai no plano gratuito.
+>
+> **Linguagem:** JavaScript (ES modules; SDK para Node.js/navegador e Worker Cloudflare). Nos exemplos HTTP, troque `<endpoint-cloudflare>` pelo host do Worker publicado da sua implantação — nenhum host é embutido neste README.
 
 [![Status](https://img.shields.io/badge/Status-Cloudflare%20Edge%20API-success.svg)](#)
 [![CI/CD Tests](https://github.com/clepta2/validadortel-pro/actions/workflows/test.yml/badge.svg)](https://github.com/clepta2/validadortel-pro/actions)
@@ -13,15 +15,15 @@
 
 ## 🔒 Acesso à API e Chaves
 
-Sem chave: plano gratuito (60 itens/min por IP, lote até 5). Com chave válida do
-**[Ponte APIs Marketplace](https://ponte.ozpro.com.br)** no header `x-api-key` ou
+Sem chave: plano gratuito (60 itens/min por IP, lote até 5). Com chave válida
+emitida pela OZPro no header `x-api-key` ou
 `Authorization: Bearer`: 300 itens/min, lote até 50. **Prefixo de chave não
 autentica** — chave falsa/inventada cai no gratuito. Chave nunca na query string
 (vaza em log/histórico). Prefira `POST` com o telefone no corpo JSON, fora da URL:
 
 ```http
 POST /api/validar-telefone HTTP/1.1
-Host: ponte.ozpro.com.br
+Host: <endpoint-cloudflare>
 Content-Type: application/json
 
 {"telefone": "(11) 99123-4567"}
@@ -88,23 +90,28 @@ console.log(resInternacional.whatsappLink);    // "https://wa.me/351912345678"
 
 ## 🌐 Endpoint Anycast Edge (chave opcional)
 
-* **Endpoint Cloudflare:** `GET https://ponte.ozpro.com.br/api/validar-telefone?telefone=...`
-* **Cluster:** Cloudflare Anycast (`ponte.ozpro.com.br`)
+* **Endpoint Cloudflare Worker:** `POST https://<endpoint-cloudflare>/api/validar-telefone` (telefone no corpo JSON; `GET` com query existe, mas expõe o número na URL — prefira `POST`)
+* **Infraestrutura:** Cloudflare Workers (Anycast). Configure o host no cliente: no SDK, passe `endpoint` explicitamente nas opções da chamada remota.
 * **Autenticação:** opcional — header `x-api-key` ou `Authorization: Bearer <key>` só eleva a cota
 * **Latência:** `<5ms`
 
 ### Exemplo via cURL:
 ```bash
-curl -X GET "https://ponte.ozpro.com.br/api/validar-telefone?telefone=11987654321" \
-  -H "x-api-key: ponte_live_SUA_CHAVE_DO_PORTAL"
+curl -X POST "https://<endpoint-cloudflare>/api/validar-telefone" \
+  -H "Content-Type: application/json" \
+  -H "x-api-key: SUA_CHAVE_AQUI" \
+  -d '{"telefone": "(11) 98765-4321"}'
 ```
 ```bash
-curl -X GET "https://ponte.ozpro.com.br/api/validar-telefone?telefone=11987654321"
+# Sem chave (gratuito, antiabuso por IP):
+curl -X POST "https://<endpoint-cloudflare>/api/validar-telefone" \
+  -H "Content-Type: application/json" \
+  -d '{"telefone": "(11) 98765-4321"}'
 
 # Validação em lote (Batch) — até 50 telefones Pro ou 5 gratuitos
-curl -X POST "https://ponte.ozpro.com.br/api/telefone/lote" \
+curl -X POST "https://<endpoint-cloudflare>/api/telefone/lote" \
   -H "Content-Type: application/json" \
-  -H "x-api-key: ponte_live_SUA_CHAVE_DO_PORTAL" \
+  -H "x-api-key: SUA_CHAVE_AQUI" \
   -d '{"telefones": ["(11) 98765-4321", "(21) 2540-1234", "+351 912 345 678"]}'
 ```
 
@@ -145,7 +152,7 @@ curl -X POST "https://ponte.ozpro.com.br/api/telefone/lote" \
   "e164Limpo": "5511987654321",
   "whatsappLink": "https://wa.me/5511987654321",
   "orgaoRegulador": "ANATEL (Agência Nacional de Telecomunicações)",
-  "edge": "ponte.ozpro.com.br"
+  "edge": "cloudflare-worker"
 }
 ```
 
