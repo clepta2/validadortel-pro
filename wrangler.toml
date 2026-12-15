@@ -3,8 +3,25 @@ main = "worker.js"
 compatibility_date = "2026-10-01"
 workers_dev = true
 
+# Alinhado ao Worker vivo v11 (deployment
+# e613a843-72d5-41b1-abe6-ee70d78b70d5) em 2026-12-15.
+# Sem redact_query_string, publicar do repo voltaria a gravar a
+# query string (telefone) nos logs. Ver docs/wrangler-vivo-v11.md.
 [observability]
 enabled = true
+head_sampling_rate = 1
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+persist = true
+invocation_logs = true
+
+[observability.traces]
+enabled = false
+persist = true
+head_sampling_rate = 1
 
 [vars]
 SERVICE_NAME = "ValidadorTel Pro API"
