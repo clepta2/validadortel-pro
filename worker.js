@@ -1,6 +1,6 @@
 /**
  * worker.js
- * Cloudflare Worker Anycast para ValidadorTel Pro API (diffstoregja2.workers.dev)
+ * Cloudflare Worker Anycast para ValidadorTel Pro API
  * Validação de telefonia brasileira e internacional: 67 DDDs ANATEL, 9º dígito,
  * ITU E.164, links de WhatsApp e bloqueio de números falsos.
  *
@@ -20,25 +20,38 @@ const CORS_HEADERS = {
 };
 
 const ipBuckets = new Map();
+const MAX_BODY_BYTES = 16384;
+// Resposta com telefone NUNCA em cache compartilhado nem log: no-store.
+const NO_STORE = { 'Cache-Control': 'private, no-store', 'Vary': 'Authorization, x-api-key' };
 
-function checkRateLimit(ipOrKey, limit = 60, windowMs = 60000) {
+function mascarar(v) {
+  const d = String(v ?? '').replace(/\D/g, '');
+  return d.length >= 6 ? `${d.slice(0, 2)}*****-${d.slice(-4)}` : '***';
+}
+// Comparacao sem early-exit obvio; segredo so via env (wrangler secret).
+function segredoConfere(informado, esperado) {
+  if (!informado || !esperado || typeof esperado !== 'string') return false;
+  let diff = informado.length ^ esperado.length;
+  for (let i = 0; i < Math.max(informado.length, esperado.length); i++) {
+    diff |= (informado.charCodeAt(i) || 0) ^ (esperado.charCodeAt(i) || 0);
+  }
+  return diff === 0;
+}
+
+// Custo por item: lote de 50 consome 50, nao 1.
+function checkRateLimit(bucket, limit = 60, windowMs = 60000, custo = 1) {
   const now = Date.now();
-  let entry = ipBuckets.get(ipOrKey);
+  let entry = ipBuckets.get(bucket);
   if (!entry || now > entry.resetAt) {
-    entry = { count: 1, resetAt: now + windowMs };
-    ipBuckets.set(ipOrKey, entry);
-    if (ipBuckets.size > 10000) {
-      for (const [k, v] of ipBuckets) {
-        if (now > v.resetAt) ipBuckets.delete(k);
-      }
+    if (ipBuckets.size > 10000) { // teto de memoria do isolate
+      for (const [k, v] of ipBuckets) if (now > v.resetAt) ipBuckets.delete(k);
+      if (ipBuckets.size > 10000) ipBuckets.clear();
     }
-    return { ok: true, remaining: limit - 1, resetAt: entry.resetAt };
+    entry = { count: 0, resetAt: now + windowMs };
+    ipBuckets.set(bucket, entry);
   }
-  entry.count++;
-  if (entry.count > limit) {
-    return { ok: false, remaining: 0, resetAt: entry.resetAt };
-  }
-  return { ok: true, remaining: limit - entry.count, resetAt: entry.resetAt };
+  entry.count += custo;
+  return { ok: entry.count <= limit, remaining: Math.max(0, limit - entry.count), resetAt: entry.resetAt };
 }
 
 export default {
@@ -63,31 +76,40 @@ export default {
 
     let bodyJson = null;
     if (request.method === 'POST') {
-      try {
-        bodyJson = await request.json();
-      } catch (_) {}
+      const ct = request.headers.get('Content-Type') || '';
+      if (!ct.includes('application/json')) {
+        return new Response(JSON.stringify({ ok: false, error: 'Use Content-Type: application/json.' }),
+          { status: 415, headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS, ...NO_STORE } });
+      }
+      const texto = await request.text();
+      if (texto.length > MAX_BODY_BYTES) {
+        return new Response(JSON.stringify({ ok: false, error: 'Corpo grande demais.' }),
+          { status: 413, headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS, ...NO_STORE } });
+      }
+      try { bodyJson = texto ? JSON.parse(texto) : null; } catch (_) {
+        return new Response(JSON.stringify({ ok: false, error: 'JSON invalido.' }),
+          { status: 400, headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS, ...NO_STORE } });
+      }
     }
 
     // 3. Autenticação & Rate Limiting
-    const apiKey = request.headers.get('x-api-key') ||
-                   request.headers.get('Authorization')?.replace(/^Bearer\s+/i, '') ||
-                   url.searchParams.get('api_key') ||
-                   url.searchParams.get('key') || '';
-    const cleanKey = String(apiKey).trim();
-    const isPro = Boolean(
-      cleanKey && (
-        cleanKey.startsWith('tel_live_') || 
-        cleanKey.startsWith('tel_pro_') || 
-        cleanKey.startsWith('tel_master_') || 
-        cleanKey.startsWith('pnt_live_') ||
-        (env && (env.API_KEY === cleanKey || env.PRO_KEY === cleanKey))
-      ) && cleanKey.length >= 16
-    );
-    const clientIp = request.headers.get('CF-Connecting-IP') || request.headers.get('x-real-ip') || '127.0.0.1';
+    // Chave OPCIONAL (antiabuso sem chave obrigatoria): sem chave, plano
+    // gratuito. Chave so em header -- query string vaza em log/historico.
+    // Prefixo (tel_live_/ponte_live_/...) NAO autentica nada: antes qualquer
+    // chave falsa com prefixo ganhava Pro (300/min + lote 50) e rotacionar
+    // chaves falsas zerava o rate-limit. Pro so com segredo do env.
+    const cleanKey = String(request.headers.get('x-api-key') ||
+      request.headers.get('Authorization')?.replace(/^Bearer\s+/i, '') || '').trim();
+    const isPro = segredoConfere(cleanKey, env?.API_KEY) || segredoConfere(cleanKey, env?.PRO_KEY);
+    const clientIp = request.headers.get('CF-Connecting-IP') || 'sem-ip';
     const maxReqs = isPro ? 300 : 60;
-    const rl = checkRateLimit(isPro ? apiKey : clientIp, maxReqs, 60000);
+    // Bucket sempre por IP (chave falsa rotacionada nao escapa); custo do
+    // lote aplicado na rota. Health/demo nao consomem cota.
+    const ehRotaApi = pathname.startsWith('/api/');
+    const rl = ehRotaApi ? checkRateLimit(clientIp, maxReqs, 60000, 1)
+                         : { ok: true, remaining: maxReqs, resetAt: Date.now() + 60000 };
 
-    if (!rl.ok && pathname !== '/health' && pathname !== '/status' && pathname !== '') {
+    if (!rl.ok) {
       return new Response(JSON.stringify({
         ok: false,
         error: 'Limite temporário de requisições excedido. Aguarde o período indicado em Retry-After.',
@@ -110,7 +132,7 @@ export default {
         ok: true,
         service: 'ValidadorTel Pro API',
         version: env?.API_VERSION || '1.0.0',
-        cluster: 'Cloudflare Edge Anycast (diffstoregja2.workers.dev)',
+        cluster: 'Cloudflare Edge Anycast',
         status: 'online',
         autenticado: isPro,
         recursos: [
@@ -123,7 +145,7 @@ export default {
         github: 'https://github.com/clepta2/validadortel-pro'
       }, null, 2), {
         status: 200,
-        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS }
+        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS, 'Cache-Control': 'public, max-age=30' }
       });
     }
 
@@ -179,24 +201,28 @@ export default {
         });
       }
 
-      const resultados = lista.map((item) => {
-        const res = ValidadorTelPro.validar(String(item || ''));
-        return {
-          telefoneInformado: String(item),
-          ok: res.valido,
-          ...res
-        };
+      // Itens extras consomem cota (o 1o ja contou na entrada da rota).
+      if (lista.length > 1 && !checkRateLimit(clientIp, maxReqs, 60000, lista.length - 1).ok) {
+        return new Response(JSON.stringify({ ok: false, error: 'Limite temporario de requisicoes excedido.' }),
+          { status: 429, headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS, ...NO_STORE, 'Retry-After': '60' } });
+      }
+      const resultados = lista.map((item, indice) => {
+        const res = (typeof item === 'string' || typeof item === 'number')
+          ? ValidadorTelPro.validar(item)
+          : { valido: false, classificacao: 'invalido_formato', motivo: 'Item deve ser texto.' };
+        // Sem eco do valor bruto (lixo/XSS/telefone completo em log do cliente)
+        return { indice, telefoneMascarado: mascarar(item), ok: res.valido, ...res };
       });
-
       return new Response(JSON.stringify({
         ok: true,
         totalSolicitado: lista.length,
-        totalValidos: resultados.filter((item) => item.valido).length,
-        totalInvalidos: resultados.filter((item) => !item.valido).length,
+        totalValidos: resultados.filter((i) => i.classificacao === 'valido').length,
+        totalSuspeitos: resultados.filter((i) => i.classificacao === 'suspeito').length,
+        totalInvalidos: resultados.filter((i) => i.classificacao === 'invalido_formato').length,
         resultados
       }, null, 2), {
         status: 200,
-        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS }
+        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS, ...NO_STORE }
       });
     }
 
@@ -223,15 +249,15 @@ export default {
       return new Response(JSON.stringify({
         ok: res.valido,
         ...res,
-        plano: isPro ? 'Pro' : 'Gratuito (1 req/s)',
-        edge: 'diffstoregja2.workers.dev',
+        plano: isPro ? 'Pro' : 'Gratuito',
+        edge: 'cloudflare',
         audit: { timestamp: new Date().toISOString() }
       }, null, 2), {
         status: 200,
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
           ...CORS_HEADERS,
-          'Cache-Control': 'public, max-age=300'
+          ...NO_STORE
         }
       });
     }
@@ -357,7 +383,9 @@ function getHtmlDemo() {
       const out = document.getElementById('resultOutput');
       out.innerText = 'Validando DDD e nono dígito na borda...';
       try {
-        const res = await fetch('/api/validar-telefone?telefone=' + encodeURIComponent(val));
+        const res = await fetch('/api/validar-telefone', { method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ telefone: val }) });
         const data = await res.json();
         out.innerText = JSON.stringify(data, null, 2);
       } catch (e) {

@@ -8,7 +8,8 @@ export interface PaisInfo {
 }
 
 export interface ComunicacaoInfo {
-  aceitaSms: boolean;
+  aceitaSms: boolean | null; // null = desconhecido (formato nao prova)
+  smsVerificado?: boolean;
   podeTerWhatsapp: boolean;
   tipoWhatsappProvavel: 'pessoal_ou_business' | 'apenas_whatsapp_business';
   whatsappLink: string | null;
@@ -29,7 +30,14 @@ export interface ResultadoValidacaoTelefone {
   tipo?: 'Móvel / Celular' | 'Fixo / Comercial' | 'Móvel / Celular Internacional' | 'Fixo Internacional' | 'Internacional';
   ehCelular?: boolean;
   ehFixo?: boolean;
-  possuiWhatsapp?: boolean;
+  possuiWhatsapp?: boolean | null; // null = desconhecido, nunca provado por formato
+  whatsappVerificado?: boolean;
+  classificacao?: 'valido' | 'suspeito' | 'invalido_formato';
+  suspeito?: boolean;
+  motivosSuspeita?: string[];
+  bloqueiaCadastro?: boolean;
+  acaoRecomendada?: string;
+  confiancaFormato?: 'alta' | 'media';
   operadora?: string;
   detalhesOperadora?: DetalhesOperadora;
   comunicacao?: ComunicacaoInfo;
@@ -49,10 +57,10 @@ export interface ResultadoValidacaoTelefone {
 }
 
 export declare class ValidadorTelPro {
-  static detectarFake(limpo: string): { fake: boolean; motivo: string | null };
+  static detectarFake(limpo: string): { fake: boolean; motivos: string[]; motivo: string | null };
   static validarBrasil(limpo: string, comDdi?: boolean): ResultadoValidacaoTelefone;
   static validarInternacional(limpo: string): ResultadoValidacaoTelefone;
-  static validar(inputTelefone: string, options?: Record<string, any>): ResultadoValidacaoTelefone;
+  static validar(inputTelefone: string | number, options?: Record<string, any>): ResultadoValidacaoTelefone;
 }
 
 export default ValidadorTelPro;
