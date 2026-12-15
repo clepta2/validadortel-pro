@@ -393,14 +393,18 @@ export class ValidadorTelPro {
   }
 
   /**
-   * Consulta a API Cloudflare Edge Oficial da Ponte
+   * Consulta a API Cloudflare Edge (endpoint configurável, sem host embutido)
    * @param {string} telefone
-   * @param {Object} [options]
+   * @param {Object} [options] - options.endpoint: host do Worker publicado
+   *   (ex.: 'https://<endpoint-cloudflare>'); options.apiKey opcional ('SUA_CHAVE_AQUI')
    * @returns {Promise<Object>}
    */
   async validarRemoto(telefone, options = {}) {
     const raw = String(telefone || '').trim();
-    const endpoint = (options.endpoint || this.endpoint || 'https://ponte.ozpro.com.br').replace(/\/$/, '');
+    const endpoint = String(options.endpoint || this.endpoint || '').trim().replace(/\/+$/, '');
+    if (!endpoint) {
+      throw new Error('Endpoint não configurado: passe options.endpoint com o host do Worker Cloudflare publicado (ex.: https://<endpoint-cloudflare>). Nenhum host padrão é embutido no SDK.');
+    }
     const apiKey = options.apiKey || this.apiKey || '';
     // POST: telefone no corpo, nunca na URL (logs/historico/cache).
     const headers = { 'Accept': 'application/json', 'Content-Type': 'application/json' };
