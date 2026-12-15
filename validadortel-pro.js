@@ -84,23 +84,36 @@ export const DDD_MAP = {
 export const DDI_CATALOG = WORLD_COUNTRIES;
 
 export class ValidadorTelPro {
+  // Padroes de teste/chute sao SUSPEITA, nao prova: um numero real pode
+  // coincidir (ex.: sufixo 000000 corporativo). Nunca bloquear cadastro so
+  // por isto; pedir confirmacao. Ver classificacao em validarBrasil().
   static detectarFake(limpo) {
-    // 1. Dígitos todos repetidos (ex: 11111111111, 00000000000, 99999999999)
-    if (/^(\d)\1{7,}$/.test(limpo)) {
-      return { fake: true, motivo: 'Número forjado com repetição excessiva do mesmo dígito' };
-    }
+    const motivos = [];
+    if (/^(\d)\1{7,}$/.test(limpo)) motivos.push('repeticao_excessiva_mesmo_digito');
+    if (/123456789|987654321|012345678/.test(limpo)) motivos.push('sequencia_obvia_teclado_ou_teste');
+    if (/000000$/.test(limpo)) motivos.push('sufixo_zerado');
+    // Corpo do assinante todo repetido (ex.: DDD 11 + 99999-9999)
+    const corpo = limpo.length >= 10 ? limpo.slice(2) : limpo;
+    if (/^(\d)\1+$/.test(corpo)) motivos.push('assinante_todo_repetido');
+    return { fake: motivos.length > 0, motivos,
+      motivo: motivos.length ? 'Padrao compativel com numero de teste/chute (suspeito, nao comprovado)' : null };
+  }
 
-    // 2. Sequências completas óbvias de teste (123456789, 012345678)
-    if (/123456789|012345678/.test(limpo)) {
-      return { fake: true, motivo: 'Número contém sequência óbvia de teclado ou teste' };
-    }
+  static _classificar(motivosSuspeita) {
+    const suspeito = motivosSuspeita.length > 0;
+    return {
+      classificacao: suspeito ? 'suspeito' : 'valido',
+      suspeito,
+      motivosSuspeita,
+      bloqueiaCadastro: false,
+      acaoRecomendada: suspeito ? 'permitir_e_pedir_confirmacao' : 'permitir'
+    };
+  }
 
-    // 3. Sufixo totalmente zerado (ex: 99000-0000, 0000-0000)
-    if (/000000$/.test(limpo)) {
-      return { fake: true, motivo: 'Número de teste com zeros finais consecutivos' };
-    }
-
-    return { fake: false, motivo: null };
+  static _invalido(motivo, extra = {}) {
+    return { valido: false, classificacao: 'invalido_formato', suspeito: false,
+      motivosSuspeita: [], bloqueiaCadastro: true,
+      acaoRecomendada: 'corrigir_formato', motivo, ...extra };
   }
 
   static deduzirOperadora(ddd, corpo, isCelular) {
@@ -158,29 +171,16 @@ export class ValidadorTelPro {
     }
 
     if (nat.length !== 10 && nat.length !== 11) {
-      return {
-        valido: false,
-        motivo: `Quantidade de dígitos inválida para o Brasil: esperado 10 (fixo) ou 11 (celular). Recebido: ${nat.length}`
-      };
+      return ValidadorTelPro._invalido(`Quantidade de dígitos inválida para o Brasil: esperado 10 (fixo) ou 11 (celular). Recebido: ${nat.length}`);
     }
 
     const ddd = nat.slice(0, 2);
     const dddInfo = DDD_MAP[ddd];
 
     if (!dddInfo) {
-      return {
-        valido: false,
-        motivo: `DDD '${ddd}' não existe na tabela oficial da ANATEL`
-      };
+      return ValidadorTelPro._invalido(`DDD '${ddd}' não existe na tabela oficial da ANATEL`);
     }
-
-    const fake = this.detectarFake(nat);
-    if (fake.fake) {
-      return {
-        valido: false,
-        motivo: fake.motivo
-      };
-    }
+    const motivosSuspeita = [...ValidadorTelPro.detectarFake(nat).motivos];
 
     const isCelular = nat.length === 11;
     const primeiroDigitoNumero = nat.charAt(2);
@@ -188,27 +188,23 @@ export class ValidadorTelPro {
     if (isCelular) {
       // Regra oficial ANATEL: Celulares brasileiros DEVEM começar com 9
       if (primeiroDigitoNumero !== '9') {
-        return {
-          valido: false,
-          motivo: `Celulares no Brasil devem conter 11 dígitos e iniciar com 9 após o DDD (recebido: ${primeiroDigitoNumero})`
-        };
+        return ValidadorTelPro._invalido(`Celulares no Brasil devem conter 11 dígitos e iniciar com 9 após o DDD (recebido: ${primeiroDigitoNumero})`, { motivosSuspeita });
       }
-
-      // Segundo dígito do celular geralmente varia de 6 a 9 no Brasil
+      // Historico: 9 + faixa antiga 6-9 => 96-99. A regra ANATEL publicada
+      // e "9 indica SMP"; 91-95 NAO e invalido comprovado -> suspeito.
       const segundoDigito = nat.charAt(3);
       if (!['6', '7', '8', '9'].includes(segundoDigito)) {
-        return {
-          valido: false,
-          motivo: `Faixa de celular inválida: no Brasil os celulares iniciam com 96, 97, 98 ou 99 (recebido: 9${segundoDigito})`
-        };
+        motivosSuspeita.push('faixa_movel_fora_do_historico_96_a_99');
       }
     } else {
       // Telefone fixo (10 dígitos): primeiro dígito do número varia de 2 a 5
       if (!['2', '3', '4', '5'].includes(primeiroDigitoNumero)) {
-        return {
-          valido: false,
-          motivo: `Telefones fixos no Brasil iniciam com dígitos de 2 a 5 após o DDD (recebido: ${primeiroDigitoNumero})`
-        };
+        // 57 = faixa rural STFC e 7 = SME/trunk (ANATEL): especial, nao chute.
+        if (nat.slice(2, 4) === '57' || primeiroDigitoNumero === '7') {
+          motivosSuspeita.push('faixa_especial_rural_ou_sme');
+        } else {
+          return ValidadorTelPro._invalido(`Telefones fixos no Brasil iniciam com dígitos de 2 a 5 após o DDD (recebido: ${primeiroDigitoNumero})`);
+        }
       }
     }
 
@@ -219,21 +215,25 @@ export class ValidadorTelPro {
 
     const e164 = `+55${nat}`;
     const e164Limpo = `55${nat}`;
-    const operadora = this.deduzirOperadora(ddd, numeroCorpo, isCelular);
+    const operadora = ValidadorTelPro.deduzirOperadora(ddd, numeroCorpo, isCelular);
     const fusoInfo = calcularFusoEHorario(FUSOS_DDD_BRASIL[ddd] || 'America/Sao_Paulo');
 
     return {
-      valido: true,
+      valido: true, // formato valido; ver classificacao (valido|suspeito)
+      ...ValidadorTelPro._classificar(motivosSuspeita),
       tipo: isCelular ? 'Móvel / Celular' : 'Fixo / Comercial',
       ehCelular: isCelular,
       ehFixo: !isCelular,
-      possuiWhatsapp: isCelular,
+      // Formato NAO prova linha ativa, WhatsApp nem SMS: desconhecido.
+      possuiWhatsapp: null,
+      whatsappVerificado: false,
       operadora: operadora.nome,
       detalhesOperadora: operadora,
       fusoHorario: fusoInfo,
-      scoreQualidade: isCelular ? 100 : 90,
+      confiancaFormato: motivosSuspeita.length ? 'media' : 'alta',
       comunicacao: {
-        aceitaSms: isCelular,
+        aceitaSms: null, // desconhecido sem consulta a operadora (nao feita)
+        smsVerificado: false,
         podeTerWhatsapp: true,
         tipoWhatsappProvavel: isCelular ? 'pessoal_ou_business' : 'apenas_whatsapp_business',
         whatsappLink: isCelular ? `https://wa.me/${e164Limpo}` : null
@@ -267,8 +267,7 @@ export class ValidadorTelPro {
         }
 
         if (nat.length >= c.min && nat.length <= c.max) {
-          const fake = this.detectarFake(nat);
-          if (fake.fake) return { valido: false, motivo: fake.motivo };
+          const motivosSuspeita = [...ValidadorTelPro.detectarFake(nat).motivos];
 
           // Determina se é celular baseado no padrão do país
           let isCelular = true;
@@ -297,10 +296,12 @@ export class ValidadorTelPro {
 
           return {
             valido: true,
+            ...ValidadorTelPro._classificar(motivosSuspeita),
             tipo: isCelular ? 'Móvel / Celular Internacional' : 'Fixo Internacional',
             ehCelular: isCelular,
             ehFixo: !isCelular,
-            possuiWhatsapp: isCelular,
+            possuiWhatsapp: null,
+            whatsappVerificado: false,
             operadora: operadoraNome,
             detalhesOperadora: {
               nome: operadoraNome,
@@ -308,9 +309,10 @@ export class ValidadorTelPro {
               principaisOperadorasPais: c.operadoras || []
             },
             fusoHorario: fusoInfo,
-            scoreQualidade: isCelular ? 95 : 85,
+            confiancaFormato: motivosSuspeita.length ? 'media' : 'alta',
             comunicacao: {
-              aceitaSms: isCelular,
+              aceitaSms: null,
+              smsVerificado: false,
               podeTerWhatsapp: true,
               tipoWhatsappProvavel: isCelular ? 'pessoal_ou_business' : 'apenas_whatsapp_business',
               whatsappLink: isCelular ? `https://wa.me/${e164Limpo}` : null
@@ -334,65 +336,60 @@ export class ValidadorTelPro {
       }
     }
 
-    return {
-      valido: false,
-      motivo: 'Número internacional não reconhecido ou comprimento incompatível com o DDI do país'
-    };
+    return ValidadorTelPro._invalido('Número internacional não reconhecido ou comprimento incompatível com o DDI do país');
   }
 
   static validar(inputTelefone, options = {}) {
+    if (typeof inputTelefone === 'number' && Number.isFinite(inputTelefone)) {
+      inputTelefone = String(Math.trunc(inputTelefone));
+    }
     if (!inputTelefone || typeof inputTelefone !== 'string') {
-      return { valido: false, motivo: 'Telefone não informado' };
+      return ValidadorTelPro._invalido('Telefone não informado');
     }
-
-    const raw = String(inputTelefone).trim();
-    const limpo = raw.replace(/\D/g, '');
-
-    if (!limpo) {
-      return { valido: false, informado: raw, motivo: 'Entrada não contém dígitos numéricos' };
+    const raw = inputTelefone.trim();
+    if (raw.length > 32) return ValidadorTelPro._invalido('Entrada longa demais (max. 32 caracteres)');
+    // Letras (ramal/extensao, texto colado) nao sao removidas em silencio:
+    // "11abc98765..." nao pode virar numero valido.
+    if (/[A-Za-z]/.test(raw)) {
+      return ValidadorTelPro._invalido('Entrada contem letras; informe so o numero (ramal nao suportado)');
     }
-
-    // 1. Prefixo internacional explícito com '+' que não seja +55
-    if (raw.startsWith('+') && !raw.startsWith('+55')) {
-      return this.validarInternacional(limpo);
+    if (!/^[+()\-.\s\d]+$/.test(raw)) return ValidadorTelPro._invalido('Caracteres nao permitidos no telefone');
+    let limpo = raw.replace(/\D/g, '');
+    if (!limpo) return ValidadorTelPro._invalido('Entrada não contém dígitos numéricos');
+    const explicitoIntl = raw.startsWith('+') || limpo.startsWith('00');
+    if (limpo.startsWith('00')) limpo = limpo.slice(2); // 0055... -> 55...
+    // Nao-geografico BR (0800/0300/0500/0900): contato legitimo de empresa,
+    // mas nao e celular/WhatsApp pessoal -> suspeito p/ cadastro de pessoa.
+    if (!explicitoIntl && /^0(800|300|500|900)\d{6,7}$/.test(limpo)) {
+      return { valido: true, ...ValidadorTelPro._classificar(['numero_nao_geografico']),
+        tipo: 'Não geográfico (0800/0300/0500/0900)', ehCelular: false, ehFixo: false,
+        possuiWhatsapp: null, whatsappVerificado: false, whatsappLink: null,
+        pais: { codigo: 'BR', nome: 'Brasil', ddi: '55', flag: '🇧🇷' },
+        numeroNacional: limpo, numeroFormatado: limpo, e164: null, e164Limpo: null };
     }
-
-    // 2. Se começa com 55 e tem 12 ou 13 dígitos -> Brasil com DDI
+    // Tronco nacional: 0 + DDD + numero (sem codigo de operadora)
+    if (!explicitoIntl && limpo.startsWith('0') && (limpo.length === 11 || limpo.length === 12)) {
+      limpo = limpo.slice(1);
+    }
+    if (explicitoIntl && !limpo.startsWith('55')) return ValidadorTelPro.validarInternacional(limpo);
     if (limpo.startsWith('55') && (limpo.length === 12 || limpo.length === 13)) {
-      return this.validarBrasil(limpo, true);
+      return ValidadorTelPro.validarBrasil(limpo, true);
     }
-
-    // 3. Se tem 10 ou 11 dígitos -> Verifica se o DDD é brasileiro válido e segue o padrão nacional
     if (limpo.length === 10 || limpo.length === 11) {
       const ddd = limpo.slice(0, 2);
-      const isBrMobile = limpo.length === 11 && limpo.charAt(2) === '9';
-      const isBrFixed = limpo.length === 10 && ['2', '3', '4', '5'].includes(limpo.charAt(2));
-
-      if (DDD_MAP[ddd] && (isBrMobile || isBrFixed)) {
-        return this.validarBrasil(limpo, false);
-      }
-
-      // Se não segue o padrão estrito brasileiro (ex: França DDI 33 com 11 dígitos), tenta internacional primeiro
-      const intl = this.validarInternacional(limpo);
+      // Sem '+' explicito, 10/11 digitos = Brasil. Antes, 11111111111
+      // (DDD 11, assinante comecando 1) caia em "EUA +1" e passava.
+      // Internacional sem '+' cujo DDI colide com DDD BR exige o '+'.
+      if (DDD_MAP[ddd]) return ValidadorTelPro.validarBrasil(limpo, false);
+      const intl = ValidadorTelPro.validarInternacional(limpo);
       if (intl.valido) return intl;
-
-      if (DDD_MAP[ddd]) {
-        return this.validarBrasil(limpo, false);
-      }
-      return intl;
+      return ValidadorTelPro._invalido(`DDD '${ddd}' não existe na tabela oficial da ANATEL (para internacional, use +DDI)`,
+        { motivosSuspeita: ValidadorTelPro.detectarFake(limpo).motivos });
     }
-
-    // 4. Outros países (DDI internacional de 8 a 15 dígitos)
-    if (limpo.length >= 8 && limpo.length <= 15) {
-      return this.validarInternacional(limpo);
-    }
-
-    return {
-      valido: false,
-      informado: raw,
-      tamanhoRecebido: limpo.length,
-      motivo: `Quantidade de dígitos inválida: esperado entre 10 e 13 dígitos para o Brasil, ou 8 a 15 dígitos internacional. Recebido: ${limpo.length}`
-    };
+    if (limpo.length >= 8 && limpo.length <= 15) return ValidadorTelPro.validarInternacional(limpo);
+    return ValidadorTelPro._invalido(
+      `Quantidade de dígitos inválida: esperado entre 10 e 13 dígitos para o Brasil, ou 8 a 15 dígitos internacional. Recebido: ${limpo.length}`,
+      { tamanhoRecebido: limpo.length });
   }
 
   /**
@@ -405,12 +402,12 @@ export class ValidadorTelPro {
     const raw = String(telefone || '').trim();
     const endpoint = (options.endpoint || this.endpoint || 'https://ponte.ozpro.com.br').replace(/\/$/, '');
     const apiKey = options.apiKey || this.apiKey || '';
-    const url = `${endpoint}/api/validar-telefone?telefone=${encodeURIComponent(raw)}`;
-
-    const headers = { 'Accept': 'application/json' };
+    // POST: telefone no corpo, nunca na URL (logs/historico/cache).
+    const headers = { 'Accept': 'application/json', 'Content-Type': 'application/json' };
     if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
-
-    const res = await fetch(url, { headers });
+    const res = await fetch(`${endpoint}/api/validar-telefone`, {
+      method: 'POST', headers, body: JSON.stringify({ telefone: raw })
+    });
     return await res.json();
   }
 }
