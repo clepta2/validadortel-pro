@@ -99,12 +99,18 @@ async function chamar(path, { method='POST', body, headers={}, env={} } = {}) {
 }
 const lote6 = { telefones: Array(6).fill('11991234567') };
 eq('chave falsa nao vira Pro', (await chamar('/api/telefone/lote', { body: lote6, headers: { 'x-api-key':'tel_live_0000000000000000' } })).status === 413);
-eq('chave falsa ponte_ nao vira Pro', (await chamar('/api/telefone/lote', { body: lote6, headers: { 'x-api-key':'ponte_live_000000000000' } })).status === 413);
+eq('chave falsa com outro prefixo nao vira Pro', (await chamar('/api/telefone/lote', { body: lote6, headers: { 'x-api-key':'ponte_live_000000000000' } })).status === 413);
 eq('segredo do env vira Pro', (await chamar('/api/telefone/lote', { body: lote6, headers: { 'x-api-key':'segredo-de-teste' }, env: { API_KEY:'segredo-de-teste' } })).status === 200);
 const um = await chamar('/api/validar-telefone?api_key=tel_live_0000000000000000', { body: { telefone:'11991234567' } });
 eq('api_key na query ignorada + no-store', um.json.plano === 'Gratuito' && (um.headers.get('cache-control')||'').includes('no-store'));
 const health = await chamar('/health', { method:'GET', headers: { 'x-api-key':'tel_live_0000000000000000' } });
 eq('health nao autentica chave falsa', health.json.autenticado === false);
 eq('content-type exigido', (await worker.fetch(new Request('https://api.test/api/validar-telefone', { method:'POST', body:'x' }), {})).status === 415);
+for (const method of ['PUT','DELETE','PATCH']) {
+  const r = await worker.fetch(new Request('https://api.test/health', { method, headers: { 'CF-Connecting-IP':'203.0.113.20' } }), {});
+  eq(method+' 405 Allow/no-store/rate', r.status === 405 && r.headers.get('allow') === 'GET, POST, OPTIONS' && (r.headers.get('cache-control')||'').includes('no-store') && r.headers.get('x-ratelimit-limit') === '60');
+}
+const falsa = await chamar('/health', { method:'GET', headers: { 'x-api-key':'tel_master_falsa', 'CF-Connecting-IP':'203.0.113.21' } });
+eq('chave falsa mantem limite 60', falsa.headers.get('x-ratelimit-limit') === '60' && falsa.json.autenticado === false);
 if (falhas) { console.error(`FALHAS: ${falhas}`); process.exit(1); }
 console.log('Todas as regressoes passaram.');

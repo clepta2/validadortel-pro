@@ -6,7 +6,7 @@
  *
  * Rate limiter local por isolate; não define cota diária global. Lotes reduzem chamadas.
  *
- * @license MIT
+ * Licença proprietária — ver LICENSE.
  * @see https://github.com/clepta2/validadortel-pro
  */
 
@@ -16,6 +16,7 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-api-key',
+  'Access-Control-Expose-Headers': 'X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After',
   'Access-Control-Max-Age': '86400'
 };
 
@@ -66,14 +67,6 @@ export default {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
 
-    // 2. Blindagem HTTP (Apenas GET e POST)
-    if (request.method !== 'GET' && request.method !== 'POST') {
-      return new Response(JSON.stringify({ ok: false, error: 'Método não permitido.' }), {
-        status: 405,
-        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS }
-      });
-    }
-
     let bodyJson = null;
     if (request.method === 'POST') {
       const ct = request.headers.get('Content-Type') || '';
@@ -95,7 +88,7 @@ export default {
     // 3. Autenticação & Rate Limiting
     // Chave OPCIONAL (antiabuso sem chave obrigatoria): sem chave, plano
     // gratuito. Chave so em header -- query string vaza em log/historico.
-    // Prefixo (tel_live_/ponte_live_/...) NAO autentica nada: antes qualquer
+    // Prefixo de chave NAO autentica nada: antes qualquer
     // chave falsa com prefixo ganhava Pro (300/min + lote 50) e rotacionar
     // chaves falsas zerava o rate-limit. Pro so com segredo do env.
     const cleanKey = String(request.headers.get('x-api-key') ||
@@ -104,10 +97,9 @@ export default {
     const clientIp = request.headers.get('CF-Connecting-IP') || 'sem-ip';
     const maxReqs = isPro ? 300 : 60;
     // Bucket sempre por IP (chave falsa rotacionada nao escapa); custo do
-    // lote aplicado na rota. Health/demo nao consomem cota.
-    const ehRotaApi = pathname.startsWith('/api/');
-    const rl = ehRotaApi ? checkRateLimit(clientIp, maxReqs, 60000, 1)
-                         : { ok: true, remaining: maxReqs, resetAt: Date.now() + 60000 };
+    // lote aplicado na rota. Toda resposta expoe X-RateLimit-* (como o vivo).
+    const rl = checkRateLimit(clientIp, maxReqs, 60000, 1);
+    const RH = { 'X-RateLimit-Limit': String(maxReqs), 'X-RateLimit-Remaining': String(rl.remaining), 'X-RateLimit-Reset': String(Math.ceil(rl.resetAt / 1000)) };
 
     if (!rl.ok) {
       return new Response(JSON.stringify({
@@ -120,9 +112,16 @@ export default {
           'Content-Type': 'application/json; charset=utf-8',
           ...CORS_HEADERS,
           'Retry-After': String(Math.max(1, Math.ceil((rl.resetAt - Date.now()) / 1000))),
-          'X-RateLimit-Limit': String(maxReqs),
-          'X-RateLimit-Remaining': String(rl.remaining)
+          ...NO_STORE, ...RH
         }
+      });
+    }
+
+    // Blindagem HTTP (apenas GET e POST): escrita nao existe nesta API.
+    if (request.method !== 'GET' && request.method !== 'POST') {
+      return new Response(JSON.stringify({ ok: false, error: 'Método não permitido.', code: 'METHOD_NOT_ALLOWED' }), {
+        status: 405,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS, 'Allow': 'GET, POST, OPTIONS', 'Cache-Control': 'no-store', ...RH }
       });
     }
 
@@ -132,7 +131,7 @@ export default {
         ok: true,
         service: 'ValidadorTel Pro API',
         version: env?.API_VERSION || '1.0.0',
-        cluster: 'Cloudflare Edge Anycast',
+        cluster: 'Cloudflare Edge',
         status: 'online',
         autenticado: isPro,
         recursos: [
@@ -145,7 +144,7 @@ export default {
         github: 'https://github.com/clepta2/validadortel-pro'
       }, null, 2), {
         status: 200,
-        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS, 'Cache-Control': 'public, max-age=30' }
+        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS, 'Cache-Control': 'public, max-age=30', ...RH }
       });
     }
 
@@ -155,7 +154,7 @@ export default {
         return new Response(JSON.stringify({
           ok: true,
           service: 'ValidadorTel Pro API',
-          cluster: 'Cloudflare Edge Anycast',
+          cluster: 'Cloudflare Edge',
           rotas: {
             validar: 'GET /api/validar-telefone?telefone=... ou POST /api/validar-telefone',
             lote: 'POST /api/telefone/lote (até 50 telefones Pro ou 5 gratuitos)'
@@ -177,7 +176,7 @@ export default {
       if (request.method !== 'POST') {
         return new Response(JSON.stringify({ ok: false, error: 'Use POST com um array "telefones".' }), {
           status: 405,
-          headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS }
+          headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS, 'Allow': 'POST, OPTIONS', 'Cache-Control': 'no-store', ...RH }
         });
       }
 
@@ -222,7 +221,7 @@ export default {
         resultados
       }, null, 2), {
         status: 200,
-        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS, ...NO_STORE }
+        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS_HEADERS, ...NO_STORE, ...RH }
       });
     }
 
@@ -257,7 +256,8 @@ export default {
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
           ...CORS_HEADERS,
-          ...NO_STORE
+          ...NO_STORE,
+          ...RH
         }
       });
     }

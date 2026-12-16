@@ -2,8 +2,8 @@ Copyright (c) 2026 clepta2. Todos os direitos reservados.
 
 TERMOS DE USO E LICENÇA DO CLIENTE SDK / DOCUMENTAÇÃO:
 
-Este repositório destina-se exclusivamente à consulta de documentação técnica e como cliente SDK para integração ao nosso Portal Oficial de APIs (em breve).
+Este repositório destina-se exclusivamente à consulta de documentação técnica e como cliente SDK para integração à API pública correspondente.
 
-1. O acesso à infraestrutura em nuvem, aos endpoints e aos microsserviços de borda é privado e requer obrigatoriamente uma Chave de API ativa ("x-api-key") emitida pela nossa plataforma de APIs.
+1. O acesso público de leitura aos endpoints não exige chave de API; ele é limitado apenas por cotas antiabuso por IP. Nenhuma chave inventada eleva cota ou concede acesso adicional.
 2. Este repositório não é um projeto aberto para modificação, fork comercial não autorizado ou engenharia reversa.
-3. É expressamente vedada a redistribuição comercial, hospedagem espelhada não autorizada ou qualquer tentativa de contornar os sistemas de autenticação, cotas ou cobrança do nosso Site de APIs.
+3. É expressamente vedada a redistribuição comercial, hospedagem espelhada não autorizada ou qualquer tentativa de contornar os sistemas de cotas ou cobrança do serviço.
