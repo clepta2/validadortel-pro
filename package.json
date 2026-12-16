@@ -2,7 +2,7 @@
   "name": "validadortel-pro",
   "version": "1.0.0",
   "type": "module",
-  "description": "SDK e API Oficial de Validação de Telefones e Celulares: Detecção ANATEL (9º dígito, celular vs fixo, 67 DDDs e Estados), ITU E.164 Internacional (230+ países com bandeira), detecção de números falsos/repetidos e gerador de link WhatsApp na borda (<5ms).",
+  "description": "SDK e API de validação de telefones e celulares: detecção ANATEL (9º dígito, celular vs fixo, 67 DDDs), ITU E.164 e link de WhatsApp, em Cloudflare Workers.",
   "main": "validadortel-pro.js",
   "module": "validadortel-pro.js",
   "types": "types/index.d.ts",
@@ -27,7 +27,7 @@
     "sdk"
   ],
   "author": "clepta2 <clepta2@gmail.com>",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/clepta2/validadortel-pro.git"

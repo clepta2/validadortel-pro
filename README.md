@@ -3,30 +3,30 @@
 > **Documentação Oficial da API & SDK de Integração Telefônica (ANATEL & ITU E.164).**  
 > 🔒 **Atenção:** Este repositório contém a documentação técnica e o cliente SDK. A API roda em **Cloudflare Workers** (borda). O acesso gratuito **não exige chave** (antiabuso por IP). Chave opcional só eleva a cota — chave falsa/inventada não eleva nada e cai no plano gratuito.
 >
-> **Linguagem:** JavaScript (ES modules; SDK para Node.js/navegador e Worker Cloudflare). Nos exemplos HTTP, troque `<endpoint-cloudflare>` pelo host do Worker publicado da sua implantação — nenhum host é embutido neste README.
+> **Linguagem:** JavaScript (ES modules; SDK para Node.js/navegador e Worker Cloudflare). Nos exemplos HTTP, host público conferido em 2026-12-15: `https://validadortel-pro-api.diffstoregja2.workers.dev` (`GET /health` 200, `PUT` 405).
 
-[![Status](https://img.shields.io/badge/Status-Cloudflare%20Edge%20API-success.svg)](#)
 [![CI/CD Tests](https://github.com/clepta2/validadortel-pro/actions/workflows/test.yml/badge.svg)](https://github.com/clepta2/validadortel-pro/actions)
 [![Padrão](https://img.shields.io/badge/Padrão-ANATEL%20%26%20ITU%20E.164-blue.svg)](#)
-[![Autenticação](https://img.shields.io/badge/Autenticação-x--api--key%20Opcional-orange.svg)](#)
-[![License: Proprietary](https://img.shields.io/badge/License-Proprietária%20%2F%20Portal%20de%20APIs-red.svg)](LICENSE)
+[![Chave](https://img.shields.io/badge/Chave-N%C3%A3o%20obrigat%C3%B3ria-success.svg)](#)
+[![License: Proprietary](https://img.shields.io/badge/License-Propriet%C3%A1ria-red.svg)](LICENSE)
 
 ---
 
 ## 🔒 Acesso à API e Chaves
 
-Sem chave: plano gratuito (60 itens/min por IP, lote até 5). Com chave válida
-emitida pela OZPro no header `x-api-key` ou
-`Authorization: Bearer`: 300 itens/min, lote até 50. **Prefixo de chave não
-autentica** — chave falsa/inventada cai no gratuito. Chave nunca na query string
-(vaza em log/histórico). Prefira `POST` com o telefone no corpo JSON, fora da URL:
+Sem chave: plano gratuito (**60 itens/min por IP**, lote até 5) — é o único
+plano em vigor hoje, sem secret de elevação configurado no Worker vivo.
+**Prefixo de chave não autentica** — chave falsa/inventada cai no gratuito e
+não eleva nada (conferido no vivo: lote de 6 com chave falsa = `413`,
+`X-RateLimit-Limit: 60`). Chave nunca na query string (vaza em
+log/histórico). Prefira `POST` com o telefone no corpo JSON, fora da URL.
+Métodos fora de GET/POST/OPTIONS retornam `405` com `Allow` e `no-store`;
+toda resposta traz `X-RateLimit-Limit/Remaining/Reset`.
 
-```http
-POST /api/validar-telefone HTTP/1.1
-Host: <endpoint-cloudflare>
-Content-Type: application/json
-
-{"telefone": "(11) 99123-4567"}
+```bash
+curl -X POST "https://validadortel-pro-api.diffstoregja2.workers.dev/api/validar-telefone" \
+  -H "Content-Type: application/json" \
+  -d '{"telefone": "(11) 99123-4567"}'
 ```
 
 ## Classificação (anti telefone falso, sem bloquear inocente)
@@ -44,10 +44,14 @@ não registre telefone completo nem chave em log.
 
 ---
 
-## 🚀 Instalação (NPM)
+## 🚀 Uso local (clone)
+
+O pacote não é publicado no npm; use a partir de um clone deste repositório:
 
 ```bash
-npm install validadortel-pro
+git clone https://github.com/clepta2/validadortel-pro.git
+cd validadortel-pro
+npm test   # node test.js
 ```
 
 ---
@@ -88,40 +92,25 @@ console.log(resInternacional.whatsappLink);    // "https://wa.me/351912345678"
 
 ---
 
-## 🌐 Endpoint Anycast Edge (chave opcional)
+## 🌐 Endpoint público (sem chave)
 
-* **Endpoint Cloudflare Worker:** `POST https://<endpoint-cloudflare>/api/validar-telefone` (telefone no corpo JSON; `GET` com query existe, mas expõe o número na URL — prefira `POST`)
-* **Infraestrutura:** Cloudflare Workers (Anycast). Configure o host no cliente: no SDK, passe `endpoint` explicitamente nas opções da chamada remota.
-* **Autenticação:** opcional — header `x-api-key` ou `Authorization: Bearer <key>` só eleva a cota
-* **Latência:** `<5ms`
+* **Host:** `https://validadortel-pro-api.diffstoregja2.workers.dev`
+* **Rotas:** `GET /health`, `POST /api/validar-telefone` (telefone no corpo
+  JSON; `GET` com query existe, mas expõe o número na URL — prefira `POST`),
+  `POST /api/telefone/lote` (até 5 telefones por requisição na cota pública).
+* No SDK, `validarRemoto` usa esse host por padrão; `options.endpoint`
+  permite apontar para outra implantação. Sem chave.
 
-### Exemplo via cURL:
 ```bash
-curl -X POST "https://<endpoint-cloudflare>/api/validar-telefone" \
+curl "https://validadortel-pro-api.diffstoregja2.workers.dev/health"
+curl -X POST "https://validadortel-pro-api.diffstoregja2.workers.dev/api/telefone/lote" \
   -H "Content-Type: application/json" \
-  -H "x-api-key: SUA_CHAVE_AQUI" \
-  -d '{"telefone": "(11) 98765-4321"}'
+  -d '{"telefones": ["(11) 98765-4321", "(21) 2540-1234"]}'
 ```
-```bash
-# Sem chave (gratuito, antiabuso por IP):
-curl -X POST "https://<endpoint-cloudflare>/api/validar-telefone" \
-  -H "Content-Type: application/json" \
-  -d '{"telefone": "(11) 98765-4321"}'
-
-# Validação em lote (Batch) — até 50 telefones Pro ou 5 gratuitos
-curl -X POST "https://<endpoint-cloudflare>/api/telefone/lote" \
-  -H "Content-Type: application/json" \
-  -H "x-api-key: SUA_CHAVE_AQUI" \
-  -d '{"telefones": ["(11) 98765-4321", "(21) 2540-1234", "+351 912 345 678"]}'
-```
-
----
 
 ## 🛡️ Rate Limiting & Proteção de Cotas
 
-- **Plano Gratuito (sem chave):** até 60 itens/min por IP e isolate.
-- **Plano Pro / Enterprise (chave válida):** até 300 itens/min. Lote consome 1 por item.
-- Para higienização de listas de contatos (CRM/WhatsApp/SMS), utilize a rota de lote (`/api/telefone/lote`) para processar até 50 números por chamada.
+- **Cota pública (sem chave):** até 60 itens/min por IP e isolate; lote de até 5, consumindo 1 por item. Nenhuma chave eleva essa cota hoje.
 - O contador em memória do Worker é local por isolate e não representa uma cota diária global centralizada.
 
 ### Exemplo de Resposta JSON:
@@ -160,6 +149,6 @@ curl -X POST "https://<endpoint-cloudflare>/api/telefone/lote" \
 
 ## 📄 Licença
 
-Licença proprietária do SDK/documentação. Veja `LICENSE`.
+Licença proprietária — todos os direitos reservados. Veja `LICENSE` (o `package.json` declara `SEE LICENSE IN LICENSE`, seguindo o arquivo existente).
 
 Copyright (c) 2026 clepta2

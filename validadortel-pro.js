@@ -393,24 +393,19 @@ export class ValidadorTelPro {
   }
 
   /**
-   * Consulta a API Cloudflare Edge (endpoint configurável, sem host embutido)
+   * Consulta a API pública (sem chave). options.endpoint permite outra
+   * implantação; o padrão é o host público conferido em 2026-12-15.
    * @param {string} telefone
-   * @param {Object} [options] - options.endpoint: host do Worker publicado
-   *   (ex.: 'https://<endpoint-cloudflare>'); options.apiKey opcional ('SUA_CHAVE_AQUI')
+   * @param {Object} [options]
    * @returns {Promise<Object>}
    */
   async validarRemoto(telefone, options = {}) {
-    const raw = String(telefone || '').trim();
-    const endpoint = String(options.endpoint || this.endpoint || '').trim().replace(/\/+$/, '');
-    if (!endpoint) {
-      throw new Error('Endpoint não configurado: passe options.endpoint com o host do Worker Cloudflare publicado (ex.: https://<endpoint-cloudflare>). Nenhum host padrão é embutido no SDK.');
-    }
-    const apiKey = options.apiKey || this.apiKey || '';
+    const endpoint = String(options.endpoint || this.endpoint || 'https://validadortel-pro-api.diffstoregja2.workers.dev').trim().replace(/\/+$/, '');
     // POST: telefone no corpo, nunca na URL (logs/historico/cache).
-    const headers = { 'Accept': 'application/json', 'Content-Type': 'application/json' };
-    if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
     const res = await fetch(`${endpoint}/api/validar-telefone`, {
-      method: 'POST', headers, body: JSON.stringify({ telefone: raw })
+      method: 'POST',
+      headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ telefone: String(telefone || '').trim() })
     });
     return await res.json();
   }
